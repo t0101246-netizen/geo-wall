@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GEDC GeoWall Studio - 大地工程擋土牆分析站</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <style>
+        :root { --bg: #e9ecef; --dark: #212529; --primary: #8b5a2b; --accent: #d35400; --water: #3498db; --concrete: #95a5a6; --light: #ffffff; }
+        body { margin: 0; font-family: 'Segoe UI', sans-serif; background-color: var(--bg); color: var(--dark); display: flex; height: 100vh; overflow: hidden; }
+        
+        /* 滾動條 */
+        ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: #adb5bd; border-radius: 3px; }
+        
+        /* 左側：地層與參數控制面板 */
+        .sidebar { width: 380px; background: var(--light); display: flex; flex-direction: column; box-shadow: 2px 0 10px rgba(0,0,0,0.1); z-index: 10; }
+        .header { background: var(--dark); color: var(--light); padding: 15px 20px; border-bottom: 3px solid var(--primary); }
+        .header h1 { margin: 0; font-size: 1.2rem; display: flex; align-items: center; justify-content: space-between; }
+        
+        .panel-content { padding: 15px; overflow-y: auto; flex: 1; }
+        .card { background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 6px; padding: 15px; margin-bottom: 15px; border-left: 4px solid var(--primary); }
+        .card h3 { margin: 0 0 10px 0; font-size: 1rem; color: #495057; display: flex; justify-content: space-between; }
+        
+        .input-group { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.9rem; }
+        .input-group label { color: #495057; font-weight: bold; }
+        .input-group input { width: 45%; padding: 6px; border: 1px solid #ced4da; border-radius: 4px; text-align: right; font-family: monospace; }
+        
+        /* 地層動態區塊 */
+        .soil-layer { background: #fff; border: 1px dashed #adb5bd; padding: 10px; margin-bottom: 10px; border-radius: 4px; position: relative; }
+        .soil-layer h4 { margin: 0 0 8px 0; font-size: 0.85rem; color: var(--primary); }
+        .btn-remove { position: absolute; top: 10px; right: 10px; background: #e74c3c; color: white; border: none; border-radius: 3px; cursor: pointer; padding: 2px 6px; font-size: 0.7rem; }
+        
+        .btn-action { width: 100%; padding: 10px; background: var(--primary); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-bottom: 10px; transition: 0.2s; }
+        .btn-action:hover { background: #6b4423; }
+        .btn-pdf { background: #e74c3c; } .btn-pdf:hover { background: #c0392b; }
+
+        /* 右側：主工作區 */
+        .workspace { flex: 1; display: flex; flex-direction: column; padding: 15px; gap: 15px; overflow-y: auto; }
+        
+        /* 上半部：圖形視覺區 (剖面 + 壓力圖) */
+        .visual-row { display: flex; gap: 15px; height: 55%; min-height: 400px; }
+        .visual-box { flex: 1; background: var(--light); border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); position: relative; overflow: hidden; display: flex; flex-direction: column; }
+        .box-title { background: #f8f9fa; padding: 10px 15px; font-weight: bold; border-bottom: 1px solid #eee; color: var(--dark); font-size: 0.95rem; }
+        
+        #canvas-container { flex: 1; width: 100%; }
+        #chart-pressure { flex: 1; width: 100%; }
+
+        /* 下半部：分析報表區 */
+        .report-row { background: var(--light); border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); padding: 20px; flex: 1; display: flex; flex-direction: column; }
+        
+        .status-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 15px; }
+        .status-card { background: #f8f9fa; padding: 15px; border-radius: 6px; border-left: 4px solid var(--primary); text-align: center; }
+        .status-card .title { font-size: 0.85rem; color: #6c757d; margin-bottom: 5px; font-weight: bold; }
+        .status-card .val { font-size: 1.8rem; font-weight: bold; color: var(--dark); font-family: monospace; }
+        .status-card.safe { border-left-color: #27ae60; } .status-card.safe .val { color: #27ae60; }
+        .status-card.danger { border-left-color: #e74c3c; animation: pulse 1.5s infinite; } .status-card.danger .val { color: #e74c3c; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(231,76,60,0.4); } 70% { box-shadow: 0 0 0 10px rgba(231,76,60,0); } 100% { box-shadow: 0 0 0 0 rgba(231,76,60,0); } }
+
+        table { width: 100%; border-collapse: collapse; text-align: center; font-size: 0.85rem; }
+        th { background: var(--dark); color: white; padding: 8px; }
+        td { padding: 8px; border-bottom: 1px solid #eee; }
+        
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <div class="header">
+            <h1>⛰️ GeoWall Studio <span style="font-size:0.7rem; background:#d35400; padding:2px 5px; border-radius:3px;">PRO</span></h1>
+        </div>
+        
+        <div class="panel-content">
+            <div class="card" style="border-left-color: var(--concrete);">
+                <h3>📐 懸臂式擋土牆幾何 (Geometry)</h3>
+                <div class="input-group"><label>牆身總高 (H, m):</label><input type="number" id="w_h" value="6.0" step="0.5" onchange="runAnalysis()"></div>
+                <div class="input-group"><label>底版全寬 (B, m):</label><input type="number" id="w_b" value="4.0" step="0.5" onchange="runAnalysis()"></div>
+                <div class="input-group"><label>牆身厚度 (t, m):</label><input type="number" id="w_t" value="0.5" step="0.1" onchange="runAnalysis()"></div>
+                <div class="input-group"><label>趾部寬度 (B_toe, m):</label><input type="number" id="w_toe" value="1.0" step="0.1" onchange="runAnalysis()"></div>
+            </div>
+
+            <div class="card" style="border-left-color: var(--water);">
+                <h3>💧 地下水位 (Groundwater)</h3>
+                <div class="input-group"><label>地表下深度 (Zw, m):</label><input type="number" id="g_zw" value="3.0" step="0.5" min="0" onchange="runAnalysis()"></div>
+            </div>
+
+            <div class="card" style="border-left-color: var(--primary);">
+                <h3>🪨 土層參數 (Soil Strata) 
+                    <button style="background:none; border:none; color:#8b5a2b; cursor:pointer; font-weight:bold;" onclick="addSoilLayer()">➕ 新增</button>
+                </h3>
+                <div id="soil-layers-container">
+                    </div>
+            </div>
+            
+            <button class="btn-action btn-pdf" onclick="exportPDF()">🖨️ 匯出大地分析計算書</button>
+            <div style="font-size:0.8rem; color:#6c757d; margin-top:10px; line-height:1.5;">
+                * 採用 Rankine 主動土壓力理論。<br>
+                * 考量水壓與有效應力 ($\sigma'$) 折減。<br>
+                * 基礎底面摩擦係數預設 $\mu = \tan(\phi_{base})$。
+            </div>
+        </div>
+    </div>
+
+    <div class="workspace" id="reportArea">
+        
+        <div class="visual-row">
+            <div class="visual-box">
+                <div class="box-title">📍 地層與擋土牆幾何剖面圖 (Cross-Section)</div>
+                <canvas id="canvas-container"></canvas>
+            </div>
+            
+            <div class="visual-box">
+                <div class="box-title">📉 側向有效土壓力與水壓力分佈 (Earth & Water Pressure)</div>
+                <div id="chart-pressure"></div>
+            </div>
+        </div>
+
+        <div class="report-row">
+            <h3 style="margin-top:0; color:var(--dark); border-bottom:2px solid var(--primary); padding-bottom:10px;">📋 擋土牆穩定性檢核 (Stability Checks)</h3>
+            
+            <div class="status-grid">
+                <div class="status-card" id="card_pa">
+                    <div class="title">總主動土壓力推力 ($\Sigma P_a$, kN/m)</div>
+                    <div class="val" id="res_pa">0.0</div>
+                </div>
+                <div class="status-card" id="card_fss">
+                    <div class="title">滑動安全係數 ($FS_{sliding}$) [規範 $\ge$ 1.5]</div>
+                    <div class="val" id="res_fss">0.0</div>
+                </div>
+                <div class="status-card" id="card_fso">
+                    <div class="title">傾覆安全係數 ($FS_{overt.}$) [規範 $\ge$ 2.0]</div>
+                    <div class="val" id="res_fso">0.0</div>
+                </div>
+            </div>
+
+            <table>
+                <thead>
+                    <tr><th>深度 (m)</th><th>土層</th><th>有效垂直應力 $\sigma'_v$ (kPa)</th><th>$K_a$ 係數</th><th>主動土壓力 $p_a$ (kPa)</th><th>孔隙水壓 $u$ (kPa)</th></tr>
+                </thead>
+                <tbody id="tableBody">
+                    </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 系統全域變數與動態 UI 控制
+        // ==========================================
+        let soilLayers = [
+            { id: 1, h: 2.0, gamma: 18, phi: 30, c: 0, color: '#f3d9b1' }, // 回填砂土
+            { id: 2, h: 4.0, gamma: 19, phi: 35, c: 0, color: '#e0c097' }  // 緊密卵礫石
+        ];
+        
+        let pressureChart = echarts.init(document.getElementById('chart-pressure'));
+        const canvas = document.getElementById('canvas-container');
+        const ctx = canvas.getContext('2d');
+
+        // 渲染左側地層輸入框
+        function renderSoilLayersUI() {
+            const container = document.getElementById('soil-layers-container');
+            container.innerHTML = '';
+            soilLayers.forEach((layer, index) => {
+                const html = `
+                    <div class="soil-layer" style="border-left: 4px solid ${layer.color}">
+                        <h4>土層 ${index + 1}</h4>
+                        ${index > 0 ? `<button class="btn-remove" onclick="removeSoilLayer(${index})">刪除</button>` : ''}
+                        <div class="input-group"><label>厚度 (H, m):</label><input type="number" step="0.5" value="${layer.h}" onchange="updateLayer(${index}, 'h', this.value)"></div>
+                        <div class="input-group"><label>單位重 ($\gamma$, kN/m³):</label><input type="number" value="${layer.gamma}" onchange="updateLayer(${index}, 'gamma', this.value)"></div>
+                        <div class="input-group"><label>內摩擦角 ($\phi$, °):</label><input type="number" value="${layer.phi}" onchange="updateLayer(${index}, 'phi', this.value)"></div>
+                        <div class="input-group"><label>凝聚力 (c, kPa):</label><input type="number" value="${layer.c}" onchange="updateLayer(${index}, 'c', this.value)"></div>
+                    </div>
+                `;
+                container.innerHTML += html;
+            });
+        }
+
+        function addSoilLayer() {
+            soilLayers.push({ id: Date.now(), h: 2.0, gamma: 18, phi: 30, c: 0, color: '#cdb49a' });
+            renderSoilLayersUI(); runAnalysis();
+        }
+        function removeSoilLayer(index) { soilLayers.splice(index, 1); renderSoilLayersUI(); runAnalysis(); }
+        function updateLayer(index, field, value) { soilLayers[index][field] = parseFloat(value) || 0; runAnalysis(); }
+
+        // ==========================================
+        // 2. 大地力學核心求解器 (Geotechnical Solver)
+        // ==========================================
+        function runAnalysis() {
+            // A. 讀取幾何與地下水
+            const H_wall = parseFloat(document.getElementById('w_h').value);
+            const B_wall = parseFloat(document.getElementById('w_b').value);
+            const t_wall = parseFloat(document.getElementById('w_t').value);
+            const B_toe = parseFloat(document.getElementById('w_toe').value);
+            const Zw = parseFloat(document.getElementById('g_zw').value);
+            const gamma_w = 9.81; // 水的單位重
+
+            let currentDepth = 0;
+            let sigma_v_total = 0; // 總應力
+            let calcResults = []; // 儲存各節點計算結果
+
+            // 為了畫圖精準，必須在「每層頂部」、「每層底部」、「地下水位處」建立計算節點 (Nodes)
+            let nodes = [0]; // 深度節點
+            if(Zw > 0 && Zw < H_wall) nodes.push(Zw);
+            
+            let tempH = 0;
+            soilLayers.forEach(layer => {
+                tempH += layer.h;
+                if(tempH <= H_wall) nodes.push(tempH);
+            });
+            if(tempH < H_wall) nodes.push(H_wall); // 確保算到牆底
+            
+            // 排序並去重節點
+            nodes = [...new Set(nodes)].sort((a,b) => a-b);
+
+            // B. 逐節點計算應力與側向土壓力
+            for(let i=0; i<nodes.length; i++) {
+                let z = nodes[i];
+                if(z > H_wall) break; // 超過牆底不影響牆體受力
+                
+                // 決定當前深度的土壤參數 (若在交界面，取下層參數以獲取最大主動土壓力)
+                let layerIdx = 0;
+                let depthAcc = 0;
+                for(let j=0; j<soilLayers.length; j++) {
+                    depthAcc += soilLayers[j].h;
+                    if(z < depthAcc || (z === depthAcc && j === soilLayers.length-1)) { layerIdx = j; break; }
+                    if(z === depthAcc && i < nodes.length-1) { layerIdx = j+1; break; } // 交界面取下層
+                }
+                const soil = soilLayers[layerIdx] || soilLayers[soilLayers.length-1];
+
+                // 積分計算總垂直應力
+                if(i > 0) {
+                    let dz = z - nodes[i-1];
+                    let prevSoilIdx = 0;
+                    let dAcc = 0;
+                    for(let j=0; j<soilLayers.length; j++) {
+                        dAcc += soilLayers[j].h;
+                        if(nodes[i-1] < dAcc) { prevSoilIdx = j; break; }
+                    }
+                    sigma_v_total += dz * soilLayers[prevSoilIdx].gamma;
+                }
+
+                // 孔隙水壓
+                let u = z > Zw ? (z - Zw) * gamma_w : 0;
+                
+                // 有效垂直應力
+                let sigma_v_eff = sigma_v_total - u;
+                if(sigma_v_eff < 0) sigma_v_eff = 0;
+
+                // Rankine 主動土壓力係數 Ka = tan^2(45 - phi/2)
+                let Ka = Math.pow(Math.tan((45 - soil.phi/2) * Math.PI / 180), 2);
+                
+                // 主動土壓力 pa = Ka * sigma_v_eff - 2c*sqrt(Ka)
+                let pa = (Ka * sigma_v_eff) - (2 * soil.c * Math.sqrt(Ka));
+                if(pa < 0) pa = 0; // 擋土牆不承受負壓力(張力裂縫)
+
+                calcResults.push({ z, layer: layerIdx+1, sigma_v_eff, Ka, pa, u });
+            }
+
+            // C. 計算總推力與力矩 (梯形面積積分)
+            let Total_Pa = 0; // 主動土壓力總和
+            let Moment_Overturning = 0; // 傾覆力矩
+            
+            for(let i=1; i<calcResults.length; i++) {
+                let p_top = calcResults[i-1];
+                let p_bot = calcResults[i];
+                let dz = p_bot.z - p_top.z;
+                
+                // 土壓力梯形面積與形心
+                let force_pa = (p_top.pa + p_bot.pa) * dz / 2;
+                let arm_pa = (H_wall - p_bot.z) + (dz * (2*p_top.pa + p_bot.pa) / (3*(p_top.pa + p_bot.pa || 1)));
+                
+                // 水壓力梯形面積與形心
+                let force_u = (p_top.u + p_bot.u) * dz / 2;
+                let arm_u = (H_wall - p_bot.z) + (dz * (2*p_top.u + p_bot.u) / (3*(p_top.u + p_bot.u || 1)));
+
+                Total_Pa += (force_pa + force_u);
+                Moment_Overturning += (force_pa * arm_pa) + (force_u * arm_u);
+            }
+
+            // D. 穩定性檢核 (簡化牆體重量)
+            // 牆體重量 (假設鋼筋混凝土 gamma = 24 kN/m3)
+            let W_stem = t_wall * (H_wall - t_wall) * 24; // 牆身
+            let W_base = B_wall * t_wall * 24; // 底版
+            
+            // 牆後覆土重量 (壓在底版跟踵部的土)
+            let B_heel = B_wall - B_toe - t_wall;
+            let W_soil = 0;
+            if(B_heel > 0) {
+                // 簡化: 抓第一層土的 gamma 算整塊
+                W_soil = B_heel * (H_wall - t_wall) * soilLayers[0].gamma; 
+            }
+            
+            let Total_V = W_stem + W_base + W_soil;
+            
+            // 抗傾覆力矩 (相對於趾部前端)
+            let Moment_Resisting = 
+                (W_stem * (B_toe + t_wall/2)) + 
+                (W_base * (B_wall/2)) + 
+                (W_soil * (B_toe + t_wall + B_heel/2));
+
+            // 安全係數計算
+            let FS_overturning = Moment_Resisting / (Moment_Overturning || 1);
+            
+            // 抗滑力 = N * tan(delta) + cB (保守假設底部摩擦角為最底層土壤的 phi)
+            let baseSoil = soilLayers[soilLayers.length-1];
+            let delta = baseSoil.phi * Math.PI / 180; 
+            let Resistance_Sliding = Total_V * Math.tan(delta) + (baseSoil.c * B_wall);
+            let FS_sliding = Resistance_Sliding / (Total_Pa || 1);
+
+            // ==========================================
+            // 3. 更新介面與報表
+            // ==========================================
+            updateUI(calcResults, Total_Pa, FS_sliding, FS_overturning, H_wall);
+            drawCrossSection(H_wall, B_wall, t_wall, B_toe, Zw);
+            drawPressureChart(calcResults);
+        }
+
+        function updateUI(results, Pa, FSs, FSo, H) {
+            // 狀態卡片
+            document.getElementById('res_pa').innerText = Pa.toFixed(1);
+            
+            let el_fss = document.getElementById('card_fss');
+            document.getElementById('res_fss').innerText = FSs.toFixed(2);
+            el_fss.className = FSs >= 1.5 ? 'status-card safe' : 'status-card danger';
+
+            let el_fso = document.getElementById('card_fso');
+            document.getElementById('res_fso').innerText = FSo.toFixed(2);
+            el_fso.className = FSo >= 2.0 ? 'status-card safe' : 'status-card danger';
+
+            // 表格
+            let tbody = document.getElementById('tableBody');
+            tbody.innerHTML = '';
+            results.forEach(r => {
+                if(r.z <= H) {
+                    tbody.innerHTML += `
+                        <tr>
+                            <td>${r.z.toFixed(2)}</td>
+                            <td>土層 ${r.layer}</td>
+                            <td>${r.sigma_v_eff.toFixed(1)}</td>
+                            <td>${r.Ka.toFixed(3)}</td>
+                            <td style="color:#d35400; font-weight:bold;">${r.pa.toFixed(1)}</td>
+                            <td style="color:#3498db; font-weight:bold;">${r.u.toFixed(1)}</td>
+                        </tr>
+                    `;
+                }
+            });
+        }
+
+        // ==========================================
+        // 4. Canvas 繪製地質剖面圖
+        // ==========================================
+        function drawCrossSection(H, B, t, toe, Zw) {
+            // 自適應 Canvas 大小
+            const parent = canvas.parentElement;
+            canvas.width = parent.clientWidth;
+            canvas.height = parent.clientHeight - 40; // 扣除標題高度
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 建立座標映射 (將真實公尺轉為 Canvas 像素)
+            const margin = 30;
+            const drawH = canvas.height - 2*margin;
+            const drawW = canvas.width - 2*margin;
+            // 找出最大尺度來決定縮放比例 (深度或寬度)
+            const maxDim = Math.max(H + 2, B + 4); 
+            const scale = Math.min(drawH, drawW) / maxDim;
+
+            // 定義原點 (擋土牆頂部靠左)
+            const originX = margin + (2 * scale); 
+            const originY = margin;
+
+            // 1. 畫土層背景 (在牆的右邊)
+            let currZ = 0;
+            soilLayers.forEach(layer => {
+                let yStart = originY + currZ * scale;
+                let hPx = layer.h * scale;
+                // 確保不畫超過牆底太多
+                if(currZ + layer.h > H + 2) hPx = (H + 2 - currZ) * scale;
+                
+                if(hPx > 0) {
+                    ctx.fillStyle = layer.color;
+                    ctx.fillRect(originX, yStart, canvas.width - originX, hPx);
+                    // 標示地層
+                    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                    ctx.font = '12px sans-serif';
+                    ctx.fillText(`土層: γ=${layer.gamma}, φ=${layer.phi}°, c=${layer.c}`, originX + 10, yStart + 20);
+                }
+                currZ += layer.h;
+            });
+
+            // 2. 畫地下水位線 (GWT)
+            if(Zw < H + 2) {
+                let wY = originY + Zw * scale;
+                ctx.beginPath();
+                ctx.moveTo(originX, wY);
+                ctx.lineTo(canvas.width, wY);
+                ctx.strokeStyle = '#3498db';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([5, 5]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                
+                // 畫水倒三角符號
+                ctx.fillStyle = '#3498db';
+                ctx.beginPath();
+                ctx.moveTo(originX + 100, wY);
+                ctx.lineTo(originX + 110, wY - 15);
+                ctx.lineTo(originX + 90, wY - 15);
+                ctx.fill();
+            }
+
+            // 3. 畫擋土牆實體 (倒 T 型)
+            ctx.fillStyle = '#95a5a6';
+            ctx.strokeStyle = '#2c3e50';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            // 牆頂
+            ctx.moveTo(originX - toe*scale, originY);
+            ctx.lineTo(originX - toe*scale - t*scale, originY);
+            // 牆身左側
+            ctx.lineTo(originX - toe*scale - t*scale, originY + (H-t)*scale);
+            // 趾部左邊
+            ctx.lineTo(originX - B*scale, originY + (H-t)*scale);
+            // 底版底部
+            ctx.lineTo(originX - B*scale, originY + H*scale);
+            ctx.lineTo(originX, originY + H*scale);
+            // 踵部右側(貼著土)
+            ctx.lineTo(originX, originY + (H-t)*scale);
+            // 牆身右側(貼著土)
+            ctx.lineTo(originX - toe*scale, originY + (H-t)*scale);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        // ==========================================
+        // 5. ECharts 繪製深度-土壓力面積圖
+        // ==========================================
+        function drawPressureChart(results) {
+            let depths = [];
+            let pa_data = [];
+            let u_data = [];
+
+            // ECharts Y軸為深度 (向下遞增)，所以取負值或反轉 Y 軸
+            results.forEach(r => {
+                depths.push(r.z);
+                pa_data.push(r.pa);
+                u_data.push(r.u);
+            });
+
+            let option = {
+                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                legend: { data: ['有效主動土壓力 (Pa)', '孔隙水壓力 (U)'], bottom: 0 },
+                grid: { top: 20, bottom: 40, left: 50, right: 20 },
+                xAxis: { type: 'value', name: '壓力 (kPa)', nameLocation: 'middle', nameGap: 25 },
+                yAxis: { type: 'category', data: depths, inverse: true, name: '深度 (m)', axisLabel: { formatter: '{value} m' } },
+                series: [
+                    {
+                        name: '有效主動土壓力 (Pa)',
+                        type: 'line',
+                        data: pa_data,
+                        areaStyle: { color: 'rgba(211, 84, 0, 0.4)' },
+                        lineStyle: { color: '#d35400', width: 3 },
+                        symbol: 'circle',
+                        symbolSize: 6
+                    },
+                    {
+                        name: '孔隙水壓力 (U)',
+                        type: 'line',
+                        data: u_data,
+                        areaStyle: { color: 'rgba(52, 152, 219, 0.4)' },
+                        lineStyle: { color: '#3498db', width: 3 },
+                        symbol: 'circle',
+                        symbolSize: 6
+                    }
+                ]
+            };
+            pressureChart.setOption(option);
+        }
+
+        // ==========================================
+        // 6. 匯出 PDF 報告
+        // ==========================================
+        function exportPDF() {
+            const element = document.getElementById('reportArea');
+            const opt = {
+                margin: 10,
+                filename: 'GeoWall_大地工程分析計算書.pdf',
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2 },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+            };
+            html2pdf().set(opt).from(element).save();
+        }
+
+        // 啟動初始化
+        window.onload = () => { renderSoilLayersUI(); runAnalysis(); };
+        window.addEventListener('resize', () => { runAnalysis(); pressureChart.resize(); });
+    </script>
+</body>
+</html>
